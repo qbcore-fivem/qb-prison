@@ -2,11 +2,43 @@ local QBCore = exports['qb-core']:GetCoreObject({ 'Functions' })
 local sharedItems = exports['qb-core']:GetShared('Items')
 local GotItems = {}
 local AlarmActivated = false
+local Inmates = {}
+
+local function getInmate(src, sentence)
+    local inmate = Inmates[src]
+    if not inmate or inmate.timeLeft ~= sentence then
+        inmate = { sentence = sentence, startedAt = os.time() }
+        Inmates[src] = inmate
+    end
+    return inmate
+end
+
+local function getDistanceFromPrison(src)
+    local middle = Config.Locations['middle']
+    return #(GetEntityCoords(GetPlayerPed(src)).xy - vec2(middle.x, middle.y))
+end
 
 RegisterNetEvent('prison:server:SetJailStatus', function(jailTime)
     local src = source
     local Player = exports['qb-core']:GetPlayer(src)
-    if not Player then return end
+    if not Player or type(jailTime) ~= 'number' or jailTime ~= jailTime then return end
+    local sentence = Player.PlayerData.metadata.injail or 0
+    if sentence <= 0 then
+        GotItems[src] = nil
+        Inmates[src] = nil
+        return
+    end
+    local inmate = getInmate(src, sentence)
+    local distance = getDistanceFromPrison(src)
+    if distance < 200 then inmate.arrived = true end
+    if inmate.arrived and distance > 180 then
+        jailTime = 0
+    else
+        local servedMinutes = (os.time() - inmate.startedAt + 5) // 60
+        jailTime = math.max(jailTime, inmate.sentence - servedMinutes, 0)
+        jailTime = math.min(jailTime, sentence)
+    end
+    inmate.timeLeft = jailTime
     Player.SetMetaData('injail', jailTime)
     if jailTime > 0 then
         if Player.PlayerData.job.name ~= 'unemployed' then
@@ -35,7 +67,7 @@ RegisterNetEvent('prison:server:GiveJailItems', function(escaped)
     local src = source
     local Player = exports['qb-core']:GetPlayer(src)
     if not Player then return end
-    if (Player.PlayerData.metadata.injail or 0) <= 0 then return end
+    if (Player.PlayerData.metadata.injail or 0) > 0 then return end
     if escaped then
         Player.SetMetaData('jailitems', {})
         return
@@ -121,6 +153,10 @@ RegisterNetEvent('prison:server:CheckChance', function()
     TriggerClientEvent('qb-inventory:client:ItemBox', src, sharedItems['phone'], 'add')
     TriggerClientEvent('QBCore:Notify', src, Lang:t('success.found_phone'), 'success')
     GotItems[src] = true
+end)
+
+AddEventHandler('QBCore:Server:OnPlayerUnload', function(src)
+    Inmates[src] = nil
 end)
 
 QBCore.Functions.CreateCallback('prison:server:IsAlarmActive', function(_, cb)
